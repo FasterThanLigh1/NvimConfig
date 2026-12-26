@@ -57,27 +57,26 @@ local has_gruvbox, gruvbox = pcall(require, 'gruvbox')
 if has_gruvbox then
   gruvbox.setup {
     terminal_colors = true,
-    transparent_mode = true, -- Auto-enables transparency for Ghostty!
-    contrast = 'hard', -- Options: 'hard', 'medium' (default), 'soft'
+    transparent_mode = true, -- Lets the terminal's background show through
+    contrast = 'hard', -- Options: 'hard', '' (medium), 'soft'
+    italic = { comments = false }, -- Crisp, non-italic comments
   }
 end
 
-vim.o.background = 'dark'
-vim.cmd 'colorscheme gruvbox'
-
+-- Registered BEFORE the colorscheme is applied so it also runs on startup
 vim.api.nvim_create_autocmd('ColorScheme', {
   pattern = '*',
   callback = function()
-    -- Crisp, readable comments for Gruvbox
-    vim.api.nvim_set_hl(0, 'Comment', { fg = '#928374', italic = false, bold = false })
-
-    -- Extra safety check to ensure Ghostty's native background shows through
+    -- Extra safety check to ensure the terminal's background shows through
     local transparent_groups = { 'Normal', 'NonText', 'SignColumn', 'LineNr' }
     for _, group in ipairs(transparent_groups) do
       vim.api.nvim_set_hl(0, group, { bg = 'none' })
     end
   end,
 })
+
+vim.o.background = 'dark'
+vim.cmd.colorscheme 'gruvbox'
 
 --------------------------------------------------------------------------------
 -- 5. THE MINI ECOSYSTEM
@@ -132,6 +131,9 @@ if has_mini then
   -- Mini.trailspace
   require('mini.trailspace').setup()
 
+  -- Mini.diff: changed-line signs, ]h / [h to jump, gh to stage, gH to reset a hunk
+  require('mini.diff').setup { view = { style = 'sign' } }
+
   -- Mini.animate
   require('mini.animate').setup()
 
@@ -184,6 +186,7 @@ if has_mini then
       miniclue.gen_clues.z(),
 
       { mode = 'n', keys = '<leader>f', desc = '+Find/Telescope' },
+      { mode = { 'n', 'x' }, keys = '<leader>o', desc = '+OpenCode' },
       { mode = 'n', keys = '<leader>q', desc = '+Quit' },
       { mode = 'n', keys = '<leader>w', desc = '+Write/Save' },
       { mode = 'n', keys = '<leader>t', desc = '+Trim Space' },
@@ -263,6 +266,82 @@ if has_mason then
   -- Explicitly enable XML language server
   vim.lsp.config('lemminx', {})
   vim.lsp.enable 'lemminx'
+
+  -- Go language server (autocomplete, go-to-definition, diagnostics, refactors)
+  -- Starts automatically when you open a .go file; project root = go.work / go.mod / .git
+  vim.lsp.config('gopls', {
+    settings = {
+      gopls = {
+        gofumpt = true, -- Stricter gofmt style
+        staticcheck = true, -- Extra GoLand-style inspections
+        completeUnimported = true, -- Suggest packages you haven't imported yet
+        analyses = { unusedparams = true, unusedwrite = true, nilness = true, shadow = true },
+        hints = {
+          parameterNames = true,
+          assignVariableTypes = true,
+          compositeLiteralFields = true,
+          constantValues = true,
+          rangeVariableTypes = true,
+        },
+      },
+    },
+  })
+  vim.lsp.enable 'gopls'
+
+  -- Vue + TypeScript: vue_ls handles templates/CSS, vtsls handles TS (also inside .vue)
+  vim.lsp.config('vtsls', {
+    filetypes = { 'typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'vue' },
+    settings = {
+      vtsls = {
+        tsserver = {
+          globalPlugins = {
+            {
+              name = '@vue/typescript-plugin',
+              location = vim.fn.stdpath 'data' .. '/mason/packages/vue-language-server/node_modules/@vue/language-server',
+              languages = { 'vue' },
+              configNamespace = 'typescript',
+            },
+          },
+        },
+      },
+    },
+  })
+  vim.lsp.enable { 'vtsls', 'vue_ls' }
+
+  -- Docker, Compose and YAML (schemas from SchemaStore)
+  vim.filetype.add {
+    pattern = {
+      ['compose.*%.ya?ml'] = 'yaml.docker-compose',
+      ['docker%-compose.*%.ya?ml'] = 'yaml.docker-compose',
+    },
+  }
+  add { source = 'b0o/SchemaStore.nvim' }
+  local has_schemastore, schemastore = pcall(require, 'schemastore')
+  if has_schemastore then
+    vim.lsp.config('yamlls', {
+      settings = {
+        yaml = {
+          schemaStore = { enable = false, url = '' },
+          schemas = schemastore.yaml.schemas {
+            -- Kubernetes manifests are matched by folder name
+            extra = {
+              {
+                name = 'Kubernetes',
+                description = 'Kubernetes manifests',
+                url = 'kubernetes',
+                fileMatch = { '**/k8s/**/*.yaml', '**/kubernetes/**/*.yaml', '**/manifests/**/*.yaml' },
+              },
+            },
+          },
+        },
+      },
+    })
+  end
+  vim.lsp.enable { 'dockerls', 'docker_compose_language_service', 'yamlls' }
+
+  -- Rust: rustaceanvim configures and starts rust-analyzer itself (do not lsp.enable it)
+  vim.g.rustaceanvim = { server = { default_settings = { ['rust-analyzer'] = { check = { command = 'clippy' } } } } }
+  add { source = 'mrcjkb/rustaceanvim' }
 end
 
 -- Silence background LSP progress notifications
@@ -360,21 +439,70 @@ if has_conform then
       -- Use jdtls (LSP) to format Java, or specify an external tool like google-java-format
       java = { 'lsp' },
       xml = { 'lsp' },
+      -- Go: fix imports, then format (like GoLand's "Optimize imports" + "Reformat")
+      go = { 'goimports', 'gofumpt' },
+      vue = { 'prettier' },
+      typescript = { 'prettier' },
+      javascript = { 'prettier' },
+      typescriptreact = { 'prettier' },
+      javascriptreact = { 'prettier' },
+      css = { 'prettier' },
+      scss = { 'prettier' },
+      html = { 'prettier' },
+      json = { 'prettier' },
+      yaml = { 'prettier' },
+      rust = { 'lsp' },
+      dockerfile = { 'lsp' },
     },
+    -- Format on save for Go only (other languages keep the manual g= behaviour)
+    format_on_save = function(bufnr)
+      if vim.bo[bufnr].filetype == 'go' then return { timeout_ms = 1000, lsp_format = 'fallback' } end
+    end,
   }
 end
 
--- Treesitter
+-- Treesitter (new `main` branch API: install parsers, then start highlighting per filetype)
 add {
   source = 'nvim-treesitter/nvim-treesitter',
   hooks = { post_checkout = function() vim.cmd 'TSUpdate' end },
 }
-local has_ts, ts_configs = pcall(require, 'nvim-treesitter.configs')
+local has_ts, ts = pcall(require, 'nvim-treesitter')
 if has_ts then
-  ts_configs.setup {
-    ensure_installed = { 'lua', 'vim', 'vimdoc', 'query', 'markdown', 'markdown_inline', 'xml' },
-    highlight = { enable = true },
+  local ts_langs = {
+    'lua',
+    'vim',
+    'vimdoc',
+    'query',
+    'markdown',
+    'markdown_inline',
+    'xml',
+    'java',
+    'go',
+    'gomod',
+    'gosum',
+    'gowork',
+    'vue',
+    'typescript',
+    'tsx',
+    'javascript',
+    'css',
+    'scss',
+    'html',
+    'json',
+    'rust',
+    'toml',
+    'dockerfile',
+    'yaml',
   }
+  ts.install(ts_langs) -- Async; skips parsers already installed
+
+  vim.api.nvim_create_autocmd('FileType', {
+    group = vim.api.nvim_create_augroup('UserTreesitter', {}),
+    callback = function(ev)
+      -- Only start if a parser exists for this filetype
+      if pcall(vim.treesitter.start, ev.buf) then vim.bo[ev.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()" end
+    end,
+  })
 end
 
 -- Telescope
@@ -483,6 +611,14 @@ keymap('n', '<leader>wa', '<cmd>wa<CR>', { desc = 'Save All Files' })
 -- Lazygit Shortcut
 keymap('n', '<leader>gg', '<cmd>LazyGit<CR>', { desc = 'Toggle Lazygit' })
 
+-- Git diff and blame (lazygit covers whole-repo diffs)
+if has_mini then
+  require('mini.git').setup()
+  keymap('n', '<leader>gd', function() require('mini.diff').toggle_overlay(0) end, { desc = 'Toggle Inline Diff' })
+  keymap('n', '<leader>gB', '<cmd>vertical Git blame -- %<CR>', { desc = 'Blame File' })
+end
+if has_snacks then keymap('n', '<leader>gb', function() snacks.git.blame_line() end, { desc = 'Blame Line' }) end
+
 -- Mini.trailspace Shortcuts
 if has_mini then
   keymap('n', '<leader>tw', function() require('mini.trailspace').trim() end, { desc = 'Trim Trailing Whitespace' })
@@ -527,6 +663,33 @@ vim.api.nvim_create_autocmd('LspAttach', {
         vim.lsp.buf.format { async = true }
       end
     end, { buffer = ev.buf, desc = 'Format File (Conform)' })
+
+    -- Inline type/parameter hints (GoLand-style), toggle with <leader>lh
+    local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    if client and client:supports_method 'textDocument/inlayHint' then
+      vim.lsp.inlay_hint.enable(true, { bufnr = ev.buf })
+      keymap(
+        'n',
+        '<leader>lh',
+        function() vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled { bufnr = ev.buf }, { bufnr = ev.buf }) end,
+        { buffer = ev.buf, desc = 'Toggle Inlay Hints' }
+      )
+    end
+  end,
+})
+
+-- Go: run / test / tidy in the bottom ToggleTerm dock
+vim.api.nvim_create_autocmd('FileType', {
+  pattern = 'go',
+  group = vim.api.nvim_create_augroup('UserGo', {}),
+  callback = function(ev)
+    local term = function(cmd)
+      return function() vim.cmd('TermExec cmd="' .. cmd .. '"') end
+    end
+    keymap('n', '<leader>lr', term 'go run .', { buffer = ev.buf, desc = 'Go Run' })
+    keymap('n', '<leader>lt', term 'go test ./...', { buffer = ev.buf, desc = 'Go Test All' })
+    keymap('n', '<leader>lb', term 'go build ./...', { buffer = ev.buf, desc = 'Go Build' })
+    keymap('n', '<leader>lm', term 'go mod tidy', { buffer = ev.buf, desc = 'Go Mod Tidy' })
   end,
 })
 
@@ -587,6 +750,35 @@ if has_sidekick then
 
   -- Copilot CLI toggle explicitly
   keymap('n', '<leader>ac', function() require('sidekick.cli').toggle { name = 'copilot', focus = true } end, { desc = 'Sidekick Toggle Copilot' })
+end
+
+--------------------------------------------------------------------------------
+-- OpenCode: mentions, buffer reload, edit quickfix, status (terminal via Sidekick)
+--------------------------------------------------------------------------------
+add { source = 'nickjvandyke/opencode.nvim' }
+local has_opencode, opencode = pcall(require, 'opencode')
+if has_opencode then
+  if has_sidekick then
+    keymap('n', '<leader>oo', function() require('sidekick.cli').toggle { name = 'opencode', focus = true } end, { desc = 'Toggle OpenCode' })
+  end
+  -- Mentions are read from disk, so save first
+  keymap('x', '<leader>om', '<Cmd>silent! update<CR><Cmd>lua vim.api.nvim_feedkeys(require("opencode").operator(), "n", false)<CR>', { desc = 'Mention selection' })
+  keymap('n', '<leader>om', function()
+    vim.cmd 'silent! update'
+    vim.api.nvim_feedkeys(opencode.operator(), 'ni', false)
+  end, { desc = 'Mention motion' })
+  keymap('n', '<leader>of', function()
+    vim.cmd 'silent! update'
+    opencode.mention(vim.api.nvim_buf_get_name(0))
+  end, { desc = 'Mention file' })
+
+  -- Status icon in mini.statusline
+  if has_mini then
+    local statusline = require 'mini.statusline'
+    local fileinfo = statusline.section_fileinfo
+    statusline.section_fileinfo = function(args) return opencode.statusline() .. ' ' .. fileinfo(args) end
+    vim.api.nvim_create_autocmd('User', { pattern = 'OpencodeEvent:*', command = 'redrawstatus' })
+  end
 end
 
 -- GODOT PROJECT DETECTION & SERVER MANAGEMENT
