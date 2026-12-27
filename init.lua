@@ -48,7 +48,7 @@ opt.signcolumn = 'yes'
 opt.clipboard = 'unnamedplus'
 
 --------------------------------------------------------------------------------
--- 4. THEME & VISUAL CUSTOMIZATION (Gruvbox Dark + Transparent BG)
+-- 4. THEME & VISUAL CUSTOMIZATION (Gruvbox Dark)
 --------------------------------------------------------------------------------
 -- Load Gruvbox using mini.deps
 add { source = 'ellisonleao/gruvbox.nvim' }
@@ -57,23 +57,11 @@ local has_gruvbox, gruvbox = pcall(require, 'gruvbox')
 if has_gruvbox then
   gruvbox.setup {
     terminal_colors = true,
-    transparent_mode = true, -- Lets the terminal's background show through
-    contrast = 'hard', -- Options: 'hard', '' (medium), 'soft'
+    transparent_mode = false, -- Paint gruvbox's own background (matches OpenCode)
+    contrast = '', -- Options: 'hard', '' (medium), 'soft'
     italic = { comments = false }, -- Crisp, non-italic comments
   }
 end
-
--- Registered BEFORE the colorscheme is applied so it also runs on startup
-vim.api.nvim_create_autocmd('ColorScheme', {
-  pattern = '*',
-  callback = function()
-    -- Extra safety check to ensure the terminal's background shows through
-    local transparent_groups = { 'Normal', 'NonText', 'SignColumn', 'LineNr' }
-    for _, group in ipairs(transparent_groups) do
-      vim.api.nvim_set_hl(0, group, { bg = 'none' })
-    end
-  end,
-})
 
 vim.o.background = 'dark'
 vim.cmd.colorscheme 'gruvbox'
@@ -339,6 +327,22 @@ if has_mason then
   end
   vim.lsp.enable { 'dockerls', 'docker_compose_language_service', 'yamlls' }
 
+  -- Python: basedpyright for types/completion, ruff for lint/format
+  vim.lsp.enable { 'basedpyright', 'ruff' }
+
+  -- Pick a venv or conda env with <leader>lv; restarts the Python LSP with it
+  add { source = 'linux-cultist/venv-selector.nvim' }
+  local has_venv, venv = pcall(require, 'venv-selector')
+  if has_venv then
+    venv.setup {
+      search = {
+        -- Miniconda lives in /opt here, which the built-in searches skip
+        conda_envs = { command = "$FD '/bin/python$' /opt/miniconda3/envs --full-path --color never", type = 'anaconda' },
+        conda_base = { command = "$FD '/python$' /opt/miniconda3/bin --full-path --color never", type = 'anaconda' },
+      },
+    }
+  end
+
   -- Rust: rustaceanvim configures and starts rust-analyzer itself (do not lsp.enable it)
   vim.g.rustaceanvim = { server = { default_settings = { ['rust-analyzer'] = { check = { command = 'clippy' } } } } }
   add { source = 'mrcjkb/rustaceanvim' }
@@ -452,6 +456,7 @@ if has_conform then
       json = { 'prettier' },
       yaml = { 'prettier' },
       rust = { 'lsp' },
+      python = { 'ruff_organize_imports', 'ruff_format' },
       dockerfile = { 'lsp' },
     },
     -- Format on save for Go only (other languages keep the manual g= behaviour)
@@ -489,6 +494,7 @@ if has_ts then
     'scss',
     'html',
     'json',
+    'python',
     'rust',
     'toml',
     'dockerfile',
@@ -633,7 +639,6 @@ end
 -- Mini.completion Keymaps (Super-Tab behavior for popups)
 if has_mini then
   vim.g.minipairs_disable = false
-  keymap('i', '<Tab>', [[pumvisible() ? "\<C-n>" : "\<Tab>"]], { expr = true })
   keymap('i', '<S-Tab>', [[pumvisible() ? "\<C-p>" : "\<S-Tab>"]], { expr = true })
 end
 
@@ -704,6 +709,21 @@ vim.api.nvim_create_autocmd('FileType', {
   end,
 })
 
+-- Python: pick env / run current file with the picked interpreter
+vim.api.nvim_create_autocmd('FileType', {
+  pattern = 'python',
+  group = vim.api.nvim_create_augroup('UserPython', {}),
+  callback = function(ev)
+    keymap('n', '<leader>lv', '<cmd>VenvSelect<CR>', { buffer = ev.buf, desc = 'Select venv / conda env' })
+    keymap('n', '<leader>lr', function()
+      vim.cmd 'silent! update'
+      local ok, venv = pcall(require, 'venv-selector')
+      local python = ok and venv.python() or 'python3'
+      require('toggleterm').exec(vim.fn.shellescape(python) .. ' ' .. vim.fn.shellescape(vim.api.nvim_buf_get_name(ev.buf)))
+    end, { buffer = ev.buf, desc = 'Python Run File' })
+  end,
+})
+
 -- Mini.files Toggle
 if has_mini then
   local toggle_mini_files = function()
@@ -740,10 +760,18 @@ keymap('n', '<C-l>', '<C-w>l', { desc = 'Go to Right Window' })
 -- Folke/Sidekick Mappings
 --------------------------------------------------------------------------------
 if has_sidekick then
-  -- Next Edit Suggestion Navigation (Expression Map)
+  -- One Tab for everything: completion menu, snippet field, Copilot text, next edit, plain Tab
   keymap('i', '<Tab>', function()
-    if not require('sidekick').nes_jump_or_apply() then return '<Tab>' end
-  end, { expr = true, desc = 'Goto/Apply Next Edit Suggestion' })
+    if vim.fn.pumvisible() == 1 then
+      -- Nothing highlighted yet: take the first item
+      return vim.keycode(vim.fn.complete_info({ 'selected' }).selected == -1 and '<C-n><C-y>' or '<C-y>')
+    end
+    if vim.snippet.active { direction = 1 } then return vim.keycode '<Cmd>lua vim.snippet.jump(1)<CR>' end
+    local ok, suggestion = pcall(vim.fn['copilot#GetDisplayedSuggestion'])
+    if ok and suggestion.text ~= '' then return vim.fn['copilot#Accept'] '' end
+    if require('sidekick').nes_jump_or_apply() then return '' end
+    return vim.keycode '<Tab>'
+  end, { expr = true, replace_keycodes = false, desc = 'Accept completion / suggestion' })
 
   -- Focus CLI Frame
   keymap({ 'n', 't', 'i', 'x' }, '<c-.>', function() require('sidekick.cli').focus() end, { desc = 'Sidekick Focus' })
