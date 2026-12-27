@@ -192,7 +192,7 @@ if has_mini then
       { mode = 'n', keys = '<leader>t', desc = '+Trim Space' },
       { mode = 'n', keys = '<leader>g', desc = '+Git' },
       { mode = 'n', keys = '<leader>l', desc = '+LSP/Code' },
-      { mode = 'n', keys = '<leader>m', desc = '+Minimap' },
+      { mode = 'n', keys = '<leader>m', desc = '+Minimap/Markdown' },
     },
     window = { config = { border = 'single' } },
   }
@@ -505,6 +505,11 @@ if has_ts then
   })
 end
 
+-- Markdown rendering inside Neovim
+add { source = 'MeanderingProgrammer/render-markdown.nvim' }
+local has_render_md, render_md = pcall(require, 'render-markdown')
+if has_render_md then render_md.setup {} end
+
 -- Telescope
 add {
   source = 'nvim-telescope/telescope.nvim',
@@ -637,6 +642,12 @@ if has_mini then
   keymap('n', '<leader>mc', function() require('mini.map').close() end, { desc = 'Close Minimap' })
   keymap('n', '<leader>mo', function() require('mini.map').open() end, { desc = 'Open Minimap' })
   keymap('n', '<leader>mm', function() require('mini.map').toggle() end, { desc = 'Toggle Minimap' })
+end
+
+-- Markdown Rendering
+if has_render_md then
+  keymap('n', '<leader>mr', '<cmd>RenderMarkdown toggle<CR>', { desc = 'Toggle Markdown Render' })
+  keymap('n', '<leader>mv', '<cmd>RenderMarkdown preview<CR>', { desc = 'Markdown Preview (split)' })
 end
 
 -- Native LSP Navigation Shortcuts (Only active when an LSP attaches to a file)
