@@ -5,9 +5,10 @@ This Neovim config:
 - Sets `mapleader` and `maplocalleader` to space.
 - Bootstraps `mini.deps` and uses it to manage plugins.
 - Uses Xcode Dark colorscheme with custom comment and transparent highlight groups.
-- Configures many `mini.nvim` modules, including files, statusline, tabline, ai, pairs, bracketed, notify, starter, completion, clue, map, and more.
+- Configures many `mini.nvim` modules, including statusline, tabline, ai, pairs, bracketed, completion, clue, map, and more.
 - Sets up LSP support for `lua_ls`, `lemminx`, and Java/JDTLS.
-- Adds Copilot, Snacks, Sidekick, ToggleTerm, Conform, Treesitter, Telescope, and Lazygit.
+- Uses `snacks.nvim` for the main UI: explorer, pickers, dashboard, notifications, input, indent guides, scrolling, and Lazygit.
+- Adds Copilot, Sidekick, ToggleTerm, Conform, and Treesitter.
 - Defines keymaps for saving, quitting, file navigation, LSP actions, formatting, minimap control, and Sidekick commands.
 
 Notable details:

@@ -71,14 +71,11 @@ vim.cmd.colorscheme 'gruvbox'
 --------------------------------------------------------------------------------
 add { source = 'echasnovski/mini.nvim' }
 
-local has_mini = pcall(require, 'mini.files')
+local has_mini = pcall(require, 'mini.icons')
 
 if has_mini then
   -- Mini.icons
   require('mini.icons').setup()
-
-  -- Mini.files
-  require('mini.files').setup()
 
   -- Mini.statusline
   require('mini.statusline').setup()
@@ -101,32 +98,24 @@ if has_mini then
   -- Mini.visits
   require('mini.visits').setup()
 
-  -- Mini.indentscope
-  require('mini.indentscope').setup { symbol = '│' }
-
-  -- Mini.notify (Silenced background noise)
-  require('mini.notify').setup {
-    lsp_progress = { enable = false }, -- This turns off the core "validate document" spam
-    ERROR = { duration = 5000 },
-    WARN = { duration = 3000 },
-    INFO = { duration = 0 }, -- Mutes regular info logs completely
-  }
-  vim.notify = require('mini.notify').make_notify()
-
-  -- Mini.starter
-  require('mini.starter').setup()
-
   -- Mini.trailspace
   require('mini.trailspace').setup()
 
   -- Mini.diff: changed-line signs, ]h / [h to jump, gh to stage, gH to reset a hunk
   require('mini.diff').setup { view = { style = 'sign' } }
 
-  -- Mini.animate
-  require('mini.animate').setup()
-
   -- Mini.cursorword
   require('mini.cursorword').setup()
+
+  -- Keep completion popups and word underlines out of the Snacks windows
+  vim.api.nvim_create_autocmd('FileType', {
+    group = vim.api.nvim_create_augroup('UserSnacksWindows', {}),
+    pattern = 'snacks_*',
+    callback = function(ev)
+      vim.b[ev.buf].minicompletion_disable = true
+      vim.b[ev.buf].minicursorword_disable = true
+    end,
+  })
 
   -- Mini.completion
   require('mini.completion').setup {
@@ -173,7 +162,7 @@ if has_mini then
       miniclue.gen_clues.windows(),
       miniclue.gen_clues.z(),
 
-      { mode = 'n', keys = '<leader>f', desc = '+Find/Telescope' },
+      { mode = 'n', keys = '<leader>f', desc = '+Find' },
       { mode = { 'n', 'x' }, keys = '<leader>o', desc = '+OpenCode' },
       { mode = 'n', keys = '<leader>q', desc = '+Quit' },
       { mode = 'n', keys = '<leader>w', desc = '+Write/Save' },
@@ -370,17 +359,32 @@ vim.keymap.set('i', '<M-CR>', 'copilot#Accept("\\<CR>")', {
 })
 
 --------------------------------------------------------------------------------
--- Snacks.nvim (UI Enhancements)
+-- Snacks.nvim (Main UI: explorer, pickers, dashboard, notifications, scrolling)
 --------------------------------------------------------------------------------
 add { source = 'folke/snacks.nvim' }
 local has_snacks, snacks = pcall(require, 'snacks')
 if has_snacks then
-  -- Basic initialization to pretty-up the editor UI
   snacks.setup {
     bigfile = { enabled = true },
     quickfile = { enabled = true },
     statuscolumn = { enabled = true },
     words = { enabled = true },
+    explorer = { enabled = true }, -- File tree sidebar (<leader>e), also replaces netrw
+    picker = { enabled = true }, -- Fuzzy finder and vim.ui.select
+    input = { enabled = true }, -- vim.ui.input (LSP rename, etc.)
+    notifier = { enabled = true, timeout = 3000 },
+    indent = { enabled = true, indent = { char = '│' }, scope = { char = '│' } },
+    scope = { enabled = true }, -- ii / ai text objects and [i / ]i jumps
+    scroll = { enabled = true }, -- Animates keyboard scrolling only; the mouse wheel scrolls directly
+    dashboard = {
+      enabled = true,
+      -- The default "startup" section needs lazy.nvim, so list the sections explicitly
+      sections = {
+        { section = 'header' },
+        { section = 'keys', gap = 1, padding = 1 },
+        { icon = '\u{f15b} ', title = 'Recent Files', section = 'recent_files', indent = 2, padding = 1 },
+      },
+    },
     styles = {
       notification = {
         border = 'single', -- Matches your crisp layout
@@ -516,15 +520,6 @@ add { source = 'MeanderingProgrammer/render-markdown.nvim' }
 local has_render_md, render_md = pcall(require, 'render-markdown')
 if has_render_md then render_md.setup {} end
 
--- Telescope
-add {
-  source = 'nvim-telescope/telescope.nvim',
-  depends = { 'nvim-lua/plenary.nvim' },
-}
-
--- Lazygit Bridge
-add { source = 'kdheepak/lazygit.nvim' }
-
 -- JDTLS Rich Extension
 add { source = 'mfussenegger/nvim-jdtls' }
 
@@ -620,7 +615,7 @@ keymap('n', '<leader>qa', '<cmd>qa<CR>', { desc = 'Quit All' })
 keymap('n', '<leader>wa', '<cmd>wa<CR>', { desc = 'Save All Files' })
 
 -- Lazygit Shortcut
-keymap('n', '<leader>gg', '<cmd>LazyGit<CR>', { desc = 'Toggle Lazygit' })
+if has_snacks then keymap('n', '<leader>gg', function() snacks.lazygit() end, { desc = 'Toggle Lazygit' }) end
 
 -- Git diff and blame (lazygit covers whole-repo diffs)
 if has_mini then
@@ -724,30 +719,12 @@ vim.api.nvim_create_autocmd('FileType', {
   end,
 })
 
--- Mini.files Toggle
-if has_mini then
-  local toggle_mini_files = function()
-    if not require('mini.files').close() then
-      local current_buf_name = vim.api.nvim_buf_get_name(0)
-      local target_path = current_buf_name
-
-      -- If we are on the dashboard or a blank buffer, open the current workspace directory instead
-      if current_buf_name == '' or current_buf_name:match '^ministarter:' then
-        target_path = vim.uv.cwd() -- Or use vim.loop.cwd() if on an older neovim version
-      end
-
-      require('mini.files').open(target_path)
-    end
-  end
-  keymap('n', '<leader>e', toggle_mini_files, { desc = 'Toggle File Explorer (Mini)' })
-end
-
--- Telescope Keymaps
-local has_tele, builtin = pcall(require, 'telescope.builtin')
-if has_tele then
-  keymap('n', '<leader>ff', builtin.find_files, { desc = 'Find Files' })
-  keymap('n', '<leader>fg', builtin.live_grep, { desc = 'Live Grep' })
-  keymap('n', '<leader>fb', builtin.buffers, { desc = 'Find Buffers' })
+-- Snacks Explorer and Picker Keymaps
+if has_snacks then
+  keymap('n', '<leader>e', function() snacks.explorer() end, { desc = 'Toggle File Explorer' })
+  keymap('n', '<leader>ff', function() snacks.picker.files() end, { desc = 'Find Files' })
+  keymap('n', '<leader>fg', function() snacks.picker.grep() end, { desc = 'Live Grep' })
+  keymap('n', '<leader>fb', function() snacks.picker.buffers() end, { desc = 'Find Buffers' })
 end
 
 -- Quick window navigation
